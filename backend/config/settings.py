@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -23,7 +24,10 @@ if not SECRET_KEY:
         raise ImproperlyConfigured("Set SECRET_KEY, or DEBUG=true for local development.")
     SECRET_KEY = "local-development-only"
 
-ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
+ON_VERCEL = bool(os.getenv("VERCEL"))
+ALLOWED_HOSTS = env_list(
+    "ALLOWED_HOSTS", ".vercel.app" if ON_VERCEL else "localhost,127.0.0.1"
+)
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 
 INSTALLED_APPS = ["corsheaders", "rest_framework", "trips"]
@@ -36,9 +40,18 @@ MIDDLEWARE = [
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
-DATABASES = {
-    "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}
-}
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+if ON_VERCEL and not DATABASE_URL:
+    # Vercel does not keep local files, so SQLite would lose every planned trip.
+    raise ImproperlyConfigured("Connect a Postgres database, which sets DATABASE_URL.")
+if DATABASE_URL:
+    DATABASES = {
+        "default": dj_database_url.parse(DATABASE_URL, conn_max_age=60, conn_health_checks=True)
+    }
+else:
+    DATABASES = {
+        "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}
+    }
 CACHES = {
     # Many small, short-lived weather entries: memory is much faster than the database.
     "default": {
@@ -63,7 +76,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {"plan": "15/min", "geocode": "90/min"},
     "EXCEPTION_HANDLER": "trips.errors.api_exception_handler",
     # Set to 1 behind a hosting proxy so rate limits see the visitor's own address.
-    "NUM_PROXIES": int(os.getenv("NUM_PROXIES", "0")),
+    "NUM_PROXIES": int(os.getenv("NUM_PROXIES", "1" if ON_VERCEL else "0")),
 }
 
 USE_TZ = True

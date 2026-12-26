@@ -36,7 +36,21 @@ Open http://localhost:5173. For production, set `VITE_API_URL` to the API's addr
 
 Backend tests make no network calls: `python manage.py test`
 
-## Deploy the backend
+## Deploy to Vercel
+
+`vercel.json` deploys the site and the API together at one address.
+
+1. Import the repository, keeping the root directory as it is.
+2. Set `TOMTOM_API_KEY` and `SECRET_KEY` (a long random string).
+3. Connect a Postgres database under Storage, so `DATABASE_URL` is set. Planned trips are kept
+   there. The first deploy fails until this is done.
+4. Redeploy.
+
+Leave `DEBUG` and `VITE_API_URL` unset. For a custom domain, also set `ALLOWED_HOSTS`.
+Weather is cached per server instance, and Open-Meteo's free limit is counted per IP address,
+which may be shared with other apps on Vercel.
+
+## Deploy the backend elsewhere
 
 Run **one** worker with threads, because the weather cache is held in memory:
 `gunicorn config.wsgi --workers 1 --threads 8 --timeout 120`
