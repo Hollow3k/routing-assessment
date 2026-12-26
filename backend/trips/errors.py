@@ -19,6 +19,12 @@ class ServiceError(TripError):
     status = 502
 
 
+class RateLimited(ServiceError):
+    def __init__(self, service, seconds):
+        super().__init__("rate_limited", f"{service} is busy. Try again shortly.")
+        self.seconds = seconds
+
+
 class TripNotFound(TripError):
     status = 404
 

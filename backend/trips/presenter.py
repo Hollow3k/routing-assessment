@@ -8,15 +8,15 @@ from .domain.problems import group_problems
 from .domain.risk import UNITS, intensity
 
 
-def trip(trip, evaluation, decision):
+def trip(trip, evaluation, decision, retry_after):
     recommended, fastest = decision["recommended"], decision["fastest"]
     warnings = list(trip.warnings)
     if recommended and recommended.status == "incomplete":
         warnings.append("Some weather is missing, so the recommended route is not fully checked.")
     elif any(score.status == "incomplete" for score in decision["scores"].values()):
         warnings.append("Some weather is missing on other routes.")
-    if any(score.status == "incomplete" for score in decision["scores"].values()):
-        warnings.append("The weather service may be busy. Try again in a minute.")
+    if evaluation.weather_missing and retry_after is None:
+        warnings.append("The weather service may be over its free limit. Try again later.")
     if evaluation.grid * MILES_PER_DEGREE > evaluation.spacing * 1.5:
         warnings.append(
             f"On a trip this long, checkpoints within about "
@@ -41,6 +41,7 @@ def trip(trip, evaluation, decision):
         "wait_for_fastest": _option(trip, decision["fastest_later"], recommended),
         "next_safe_departure": _option(trip, decision["any_later"], recommended),
         "warnings": warnings,
+        "retry_after_seconds": retry_after,
     }
 
 
@@ -56,7 +57,7 @@ def departure_hour(trip, shift, scores):
     }
 
 
-def heatmap(trip, cells, size, series_by_cell, last_hour):
+def heatmap(trip, cells, size, series_by_cell, last_hour, retry_after):
     """Every hour for every cell, so the slider never waits on the network."""
     middle = sum(lat for lat, _ in cells) / len(cells)
     output = []
@@ -85,6 +86,7 @@ def heatmap(trip, cells, size, series_by_cell, last_hour):
             "lon": round(size / miles_per_degree_lon(middle), 5),
         },
         "cells": output,
+        "retry_after_seconds": retry_after,
     }
 
 

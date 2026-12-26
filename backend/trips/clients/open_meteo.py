@@ -1,12 +1,13 @@
 """Hourly forecasts from Open-Meteo (free, no key)."""
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from django.core.cache import cache
 
 from ..domain.models import WeatherSeries
-from ..errors import ServiceError
+from ..errors import RateLimited, ServiceError
 from .http import request_json
 
 URL = "https://api.open-meteo.com/v1/forecast"
@@ -14,6 +15,9 @@ FORECAST_DAYS = 15  # last forecast day, counted from today (UTC)
 FIELDS = ("wind_speed_10m", "wind_gusts_10m", "rain", "showers", "snowfall")
 BATCH_SIZE = 60
 CACHE_SECONDS = 30 * 60
+PAUSE_KEY = "wx:paused-until"
+RETRY_SECONDS = 15  # after a failure that was not about limits
+LONGEST_WAIT = 90  # the per-minute limit is worth waiting for, the hourly one is not
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +47,16 @@ def forecasts(points, first_day, last_day):
     return found
 
 
+def retry_after():
+    """Seconds until missing forecasts are worth asking for again, or None if that is far off."""
+    paused = cache.get(PAUSE_KEY)
+    wait = max(1, round(paused - time.time()) + 1) if paused else RETRY_SECONDS
+    return wait if wait <= LONGEST_WAIT else None
+
+
 def _fetch(points, first_day, last_day):
+    if cache.get(PAUSE_KEY):
+        return [None] * len(points)
     try:
         status, data = request_json(
             "The weather service",
@@ -63,6 +76,9 @@ def _fetch(points, first_day, last_day):
         if status == 200 and len(places) == len(points):
             return [_parse(place["hourly"]) for place in places]
         logger.warning("Open-Meteo returned status %s for %s points", status, len(points))
+    except RateLimited as limit:
+        logger.warning("Open-Meteo's free limit was reached; pausing for %s s", limit.seconds)
+        cache.set(PAUSE_KEY, time.time() + limit.seconds, limit.seconds)
     except ServiceError:
         logger.warning("Open-Meteo did not respond for %s points", len(points))
     return [None] * len(points)

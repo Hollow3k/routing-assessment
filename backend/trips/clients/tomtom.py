@@ -87,8 +87,6 @@ def _check(status, data):
         raise TripError("no_route", "No truck route was found between these places.")
     if status in (401, 403):
         raise ServiceError("not_configured", "The routing service rejected the API key.")
-    if status == 429:
-        raise ServiceError("rate_limited", "The routing service is busy. Try again shortly.")
     raise ServiceError("routing_failed", "The routing service could not plan this trip.")
 
 

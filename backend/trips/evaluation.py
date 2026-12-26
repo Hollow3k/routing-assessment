@@ -49,6 +49,11 @@ class Evaluation:
                 self.offset,
             )
 
+    @property
+    def weather_missing(self):
+        """Some forecasts could not be fetched."""
+        return any(series is None for series in self._series.values())
+
     def scores(self, shift_hours=0):
         return [scorer.score(shift_hours) for scorer in self.scorers.values()]
 

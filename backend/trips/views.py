@@ -3,7 +3,12 @@ from rest_framework.views import APIView
 
 from . import planner
 from .clients import photon
-from .serializers import SearchSerializer, SpacingSerializer, TripRequestSerializer
+from .serializers import (
+    PointSerializer,
+    SearchSerializer,
+    SpacingSerializer,
+    TripRequestSerializer,
+)
 
 
 def validated(serializer_class, data):
@@ -23,6 +28,14 @@ class GeocodeView(APIView):
     def get(self, request):
         text = validated(SearchSerializer, request.query_params)["q"]
         return Response({"places": photon.search(text)})
+
+
+class ReverseGeocodeView(APIView):
+    throttle_scope = "geocode"
+
+    def get(self, request):
+        point = validated(PointSerializer, request.query_params)
+        return Response(photon.describe(point["lat"], point["lon"]))
 
 
 class TripListView(APIView):

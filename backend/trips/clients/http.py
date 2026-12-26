@@ -2,7 +2,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from ..errors import ServiceError
+from ..errors import RateLimited, ServiceError
 
 _session = requests.Session()
 _session.headers["User-Agent"] = "weather-truck-routing/1.0"
@@ -14,8 +14,10 @@ _session.mount(
             total=2,
             read=0,  # a request that timed out once would only double the wait
             backoff_factor=0.5,
-            # Not 429: free services can ask for a wait of nearly a minute, so report it instead.
             status_forcelist=(502, 503, 504),
+            # Without this, a 429 is retried after the wait the service asks for, which can be
+            # most of an hour. Report it instead.
+            respect_retry_after_header=False,
             allowed_methods=("GET", "POST"),  # every call here is a read
             raise_on_status=False,
         ),
@@ -35,6 +37,9 @@ def request_json(service, method, url, timeout=30, **kwargs):
         raise ServiceError(
             "service_unavailable", f"{service} did not respond. Please try again."
         ) from None
+    if response.status_code == 429:
+        wait = response.headers.get("Retry-After", "")
+        raise RateLimited(service, int(wait) if wait.isdigit() else 60)
     try:
         return response.status_code, response.json()
     except ValueError:

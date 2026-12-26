@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -141,6 +142,31 @@ class TripApiTests(TestCase):
         self.plan(spacing_miles=50)
         self.assertEqual(self.calls, ["plain"])
 
+    def test_weather_that_arrives_late_completes_the_trip(self):
+        self.weather = lambda lat, lon: None
+        first = self.plan()
+        self.assertEqual(first["routes"][0]["status"], "incomplete")
+        self.assertGreater(first["retry_after_seconds"], 0)
+        heat = self.client.get(f"/api/trips/{first['id']}/heatmap").json()
+        self.assertGreater(heat["retry_after_seconds"], 0)
+
+        # The late forecast shows a storm, so the search for a way around it runs now.
+        self.weather = lambda lat, lon: series(
+            wind=60 if abs(lat - LAT) < 0.15 and -98.8 < lon < -97.6 else 5
+        )
+        later = self.client.get(f"/api/trips/{first['id']}").json()
+        self.assertIsNone(later["retry_after_seconds"])
+        self.assertIn("avoid", self.calls)
+        self.assertNotEqual(later["recommended_route_id"], later["fastest_route_id"])
+
+    def test_widest_flexibility_finds_a_calm_time_days_later(self):
+        self.weather = lambda lat, lon: series(wind_at={hour: 60 for hour in range(24 * 6)})
+        trip = self.plan(flex_days=7, flex_hours=12)
+        self.assertEqual(trip["outcome"], "no_safe_route")
+        self.assertEqual(trip["flexibility"], {"days": 7, "hours": 12})
+        self.assertEqual(trip["best_option"]["status"], "clear")
+        self.assertGreater(trip["best_option"]["shift_hours"], 48)
+
     def test_local_departure_time_is_read_at_the_origin(self):
         local = (timezone.now() + timedelta(days=3)).strftime("%Y-%m-%dT08:00")
         trip = self.plan(departure=local)
@@ -153,6 +179,8 @@ class TripApiTests(TestCase):
             ({"load_weight_lb": 0}, "invalid_input"),
             ({"load_weight_lb": 45_001}, "invalid_input"),
             ({"spacing_miles": 15}, "invalid_input"),
+            ({"flex_days": 8}, "invalid_input"),
+            ({"flex_hours": 13}, "invalid_input"),
             ({"departure": "tomorrow"}, "invalid_input"),
             ({"departure": (soon - timedelta(hours=1)).isoformat()}, "departure_past"),
             ({"departure": (soon + timedelta(days=20)).isoformat()}, "beyond_forecast"),
@@ -175,3 +203,67 @@ class ClientTests(TestCase):
                 tomtom.truck_routes((35, -100), (35, -96), 1000, timezone.now())
         self.assertNotIn("secret-key", caught.exception.message)
         self.assertIsNone(caught.exception.__cause__)
+
+    def test_rate_limit_pauses_weather_requests(self):
+        from datetime import date
+
+        from trips.clients import open_meteo
+
+        caches["default"].clear()
+        self.addCleanup(caches["default"].clear)
+        limited = requests.Response()
+        limited.status_code = 429
+        limited.headers["Retry-After"] = "40"
+        day = date(2027, 1, 5)
+        with patch("trips.clients.http._session.request", return_value=limited) as request:
+            self.assertEqual(open_meteo.forecasts([(35, -100)], day, day), {(35, -100): None})
+            open_meteo.forecasts([(35, -100)], day, day)
+        self.assertEqual(request.call_count, 1)
+        self.assertAlmostEqual(open_meteo.retry_after(), 41, delta=2)
+
+        limited.headers["Retry-After"] = "1800"
+        caches["default"].clear()
+        with patch("trips.clients.http._session.request", return_value=limited):
+            open_meteo.forecasts([(35, -100)], day, day)
+        self.assertIsNone(open_meteo.retry_after())
+
+    def test_place_search_includes_the_time_zone(self):
+        caches["default"].clear()
+        found = requests.Response()
+        found.status_code = 200
+        found._content = (
+            b'{"features": [{"properties": {"name": "Denver"},'
+            b' "geometry": {"coordinates": [-104.99, 39.74]}}]}'
+        )
+        with patch("trips.clients.http._session.request", return_value=found):
+            places = self.client.get("/api/geocode?q=denver").json()["places"]
+        self.assertEqual(places[0]["label"], "Denver")
+        self.assertEqual(places[0]["time_zone"], "America/Denver")
+
+    def test_map_click_always_gives_a_place(self):
+        def answer(*names):
+            response = requests.Response()
+            response.status_code = 200
+            features = [
+                {"properties": {"name": n}, "geometry": {"coordinates": [0, 0]}} for n in names
+            ]
+            response._content = json.dumps({"features": features}).encode()
+            return response
+
+        cases = [
+            ([answer("Depot")], "Depot"),
+            ([answer(), answer("Grand Island")], "Near Grand Island"),
+            ([answer(), answer()], "40.900°N 98.600°W"),
+            (requests.ConnectionError(), "40.900°N 98.600°W"),
+        ]
+        for replies, label in cases:
+            caches["default"].clear()
+            with (
+                self.subTest(label=label),
+                patch("trips.clients.http._session.request", side_effect=replies),
+            ):
+                place = self.client.get("/api/geocode/reverse?lat=40.9&lon=-98.6").json()
+                self.assertEqual(place["label"], label)
+                self.assertEqual((place["lat"], place["lon"]), (40.9, -98.6))
+                self.assertEqual(place["time_zone"], "America/Chicago")
+        self.assertEqual(self.client.get("/api/geocode/reverse?lat=99&lon=0").status_code, 400)

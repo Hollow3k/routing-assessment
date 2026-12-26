@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 from django.test import SimpleTestCase
 
 from trips.domain import avoidance
@@ -216,3 +218,15 @@ class GeometryTests(SimpleTestCase):
         for miles in (20, 240, 2800):
             cells, _ = corridor_cells([straight_route(miles=miles)], 160)
             self.assertTrue(0 < len(cells) <= 160)
+
+    def test_heatmap_has_the_four_nearest_cells_all_along_a_long_route(self):
+        route = straight_route(miles=2800)
+        cells, size = corridor_cells([route], 100)
+        self.assertGreater(size, 30)
+        lon_step = min(b - a for a, b in pairwise(sorted({lon for _, lon in cells})))
+        for mile in range(0, 2800, 50):
+            lat, lon, _ = route.at(mile)
+            near = [
+                c for c in cells if abs(c[0] - lat) < size / 69 and abs(c[1] - lon) < lon_step
+            ]
+            self.assertGreaterEqual(len(near), 4, mile)

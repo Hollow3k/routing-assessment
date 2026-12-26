@@ -48,6 +48,7 @@ class Trip:
     warnings: list = field(default_factory=list)
     first_day: date | None = None
     last_day: date | None = None
+    storms_checked: bool = False  # False while some weather is missing
 
     @property
     def weather_offset(self):
@@ -64,19 +65,16 @@ def plan_trip(request):
     trip = _create_trip(request)
     cached = caches["trips"].get(_key(trip.id))
     if cached:
-        return _respond(cached, cached.spacing)
+        return _answer(cached, cached.spacing)
 
     trip.routes = _find_routes(trip)
     _set_weather_window(trip)
-    evaluation = Evaluation(trip, trip.spacing, settings.MAX_WEATHER_POINTS)
-    _route_around_storms(trip, evaluation)
-    caches["trips"].set(_key(trip.id), trip, TRIP_CACHE_SECONDS)
-    return _respond(trip, trip.spacing, evaluation)
+    return _answer(trip, trip.spacing)
 
 
 def get_trip(trip_id, spacing=None):
     trip = _load(trip_id)
-    return _respond(trip, spacing or trip.spacing)
+    return _answer(trip, spacing or trip.spacing)
 
 
 def get_departures(trip_id):
@@ -96,7 +94,8 @@ def get_heatmap(trip_id):
     shown = [evaluation.routes[route_id] for route_id in _decide(trip, evaluation)["shown"]]
     cells, size = corridor_cells(shown, settings.MAX_HEATMAP_POINTS)
     series = open_meteo.forecasts(cells, trip.first_day, trip.last_day)
-    return presenter.heatmap(trip, cells, size, series, SEARCH_HOURS)
+    retry = open_meteo.retry_after() if None in series.values() else None
+    return presenter.heatmap(trip, cells, size, series, SEARCH_HOURS, retry)
 
 
 # --- Setting up -------------------------------------------------------------
@@ -287,9 +286,15 @@ def _decide(trip, evaluation):
     }
 
 
-def _respond(trip, spacing, evaluation=None):
-    evaluation = evaluation or Evaluation(trip, spacing, settings.MAX_WEATHER_POINTS)
-    return presenter.trip(trip, evaluation, _decide(trip, evaluation))
+def _answer(trip, spacing):
+    evaluation = Evaluation(trip, spacing, settings.MAX_WEATHER_POINTS)
+    if not trip.storms_checked:
+        # Runs again once missing weather arrives, because it may reveal a storm.
+        _route_around_storms(trip, evaluation)
+        trip.storms_checked = not evaluation.weather_missing
+        caches["trips"].set(_key(trip.id), trip, TRIP_CACHE_SECONDS)
+    retry = open_meteo.retry_after() if evaluation.weather_missing else None
+    return presenter.trip(trip, evaluation, _decide(trip, evaluation), retry)
 
 
 def _load(trip_id):
