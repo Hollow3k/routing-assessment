@@ -1,9 +1,9 @@
-# routing-assessment
+# TEN4
 
 Weather-aware truck routing: compares truck routes against the forecast at the hour the
 truck reaches each point, and recommends the safest one.
 
-The backend is a Django API. The React frontend is not built yet.
+A Django API does the routing, weather and risk work. A React app draws the results.
 
 ## Run the backend
 
@@ -19,9 +19,26 @@ python manage.py createcachetable
 python manage.py runserver
 ```
 
-Tests make no network calls: `python manage.py test`
+## Run the frontend
 
-In production, run **one** worker with threads, because the weather cache is held in memory:
+Needs Node 22 or newer. With the backend running, in a second terminal:
+
+```
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. For production, set `VITE_API_URL` to the API's address and run
+`npm run build`. Add the site's address to the backend's `CORS_ALLOWED_ORIGINS`.
+
+## Tests
+
+Backend tests make no network calls: `python manage.py test`
+
+## Deploy the backend
+
+Run **one** worker with threads, because the weather cache is held in memory:
 `gunicorn config.wsgi --workers 1 --threads 8 --timeout 120`
 
 ## How a route is chosen
@@ -40,11 +57,19 @@ In production, run **one** worker with threads, because the weather cache is hel
 Forecasts are fetched for every hour at once, so trying other departure times needs no extra
 requests. That powers flexible dates, "when does it clear?" and the heatmap slider.
 
+## How the heatmap stays smooth
+
+The server sends all 49 hours in one response. The browser paints them onto one small canvas,
+blending between places and between hours, and the map stretches that image over the corridor.
+Pixel positions are worked out once, so moving the slider only recalculates colours. The slider's
+position lives outside React state, so dragging never re-renders the page.
+
 ## API
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/geocode?q=` | Place suggestions |
+| `GET /api/geocode/reverse?lat=&lon=` | Name of a point clicked on the map |
 | `POST /api/trips` | Plan a trip |
 | `GET /api/trips/{id}?spacing=10` | Same trip at another checkpoint spacing |
 | `GET /api/trips/{id}/departures` | Best result for each of the next 48 hours |
@@ -62,6 +87,8 @@ requests. That powers flexible dates, "when does it clear?" and the heatmap slid
   "flex_hours": 2
 }
 ```
+
+`flex_days` can be 0-7 and `flex_hours` 0-12. Both mean plus or minus.
 
 A departure without a UTC offset is local time at the origin. All returned times are UTC.
 
@@ -81,6 +108,10 @@ A departure without a UTC offset is local time at the origin. All returned times
 
 - Rest stops and driving-hour rules are not included, so ETAs on multi-day trips are early.
 - Forecasts reach about 15 days ahead.
-- Open-Meteo's free tier limits requests per minute. On very long trips nearby checkpoints
-  share a forecast, and the response says so.
+- Open-Meteo's free tier allows 600 locations a minute, 5,000 an hour and 10,000 a day for each
+  server address. A cross-country trip uses up to 580. On very long trips nearby checkpoints share a forecast, and the response says so.
+  Past the limit, trips still return with the missing weather marked unknown. The page fills it in
+  by itself after the per-minute limit resets; the others need a later try.
+- The heatmap has a coarser grid than the checkpoints on long trips. Risk ratings always use the
+  checkpoints.
 - Flexible departures assume drive times do not change with traffic.

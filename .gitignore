@@ -13,3 +13,7 @@ db.sqlite3
 # Node
 node_modules/
 dist/
+
+# Local tooling
+.claude/
+*.tsbuildinfo
