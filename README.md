@@ -122,10 +122,6 @@ A departure without a UTC offset is local time at the origin. All returned times
 
 - Rest stops and driving-hour rules are not included, so ETAs on multi-day trips are early.
 - Forecasts reach about 15 days ahead.
-- Open-Meteo's free tier allows 600 locations a minute, 5,000 an hour and 10,000 a day for each
-  server address. A cross-country trip uses up to 580. On very long trips nearby checkpoints share a forecast, and the response says so.
-  Past the limit, trips still return with the missing weather marked unknown. The page fills it in
-  by itself after the per-minute limit resets; the others need a later try.
 - The heatmap has a coarser grid than the checkpoints on long trips. Risk ratings always use the
   checkpoints.
 - Flexible departures assume drive times do not change with traffic.
